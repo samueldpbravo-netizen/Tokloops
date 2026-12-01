@@ -1,7 +1,7 @@
 // Service worker: laat de app offline openen.
 // Network-first: altijd de nieuwste versie als er internet is, anders uit de cache.
 // Verhoog CACHE bij grote wijzigingen zodat oude bestanden opgeruimd worden.
-const CACHE = "tokloops-v3";
+const CACHE = "tokloops-v4";
 const SHELL = [
   "./",
   "index.html",

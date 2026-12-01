@@ -4,7 +4,7 @@ Een muziekspeler voor op je gsm, met playlists, shuffle en herhalen. Je kunt tit
 
 ## Wat je kunt toevoegen
 
-- **Eigen audiobestanden** via "+ Upload". Ze worden in de app op je gsm opgeslagen en spelen ook offline en met je scherm uit.
+- **Eigen audio- of videobestanden** via "+ Upload". Ze worden volledig in de app op je gsm opgeslagen en spelen offline en met je scherm uit. Bij een video speelt alleen het geluid, en het **middelste frame** wordt automatisch de cover.
 - **TikTok-links.** Kopieer een link in TikTok (Delen → Link kopiëren) en open Tokloops: de app stelt de link automatisch voor om toe te voegen. Titel, maker en thumbnail worden er automatisch bij gezet.
   - Een TikTok-link speelt af in de **officiële TikTok-speler** in de app, met je playlists, shuffle en herhalen. Daarvoor heb je internet nodig: de audio wordt niet gedownload.
 
@@ -46,14 +46,17 @@ Een link die je negeert, wordt niet opnieuw voorgesteld. Een link die al in je b
 - **Bewerken:** met ✎ pas je de titel, artiest en cover aan. Bij een link staat daar ook "Open in TikTok".
 - **Playlists:** "+ Playlist" maakt een nieuwe. In een playlist kun je nummers toevoegen, de volgorde wijzigen (↑ ↓), nummers eruit halen (✕), en de naam of cover aanpassen.
 - **Speler:** shuffle, vorige, afspelen/pauzeren, volgende, en herhalen (alles of één nummer). Shuffle en herhalen worden onthouden.
+- **Grote cover:** tik je een nummer aan, dan verschijnt de cover groot in het midden van het scherm. Met *Sluiten* ga je terug, en met een tik op de speler onderaan open je hem weer.
+- **Fade bij herhalen:** staat herhalen aan (🔁 met 1, of 🔁 met één nummer in de lijst), dan fadet het nummer op het einde kort uit en bij elke herhaling weer in. De eerste keer begint het gewoon op vol volume.
 - **TikTok-video:** speelt een link, dan zie je de video boven de speler. Met *Verbergen* of de knop *Video* klap je hem in en uit.
 
 ## Goed om te weten
 
 - **Alles staat op één gsm.** Wis je de websitegegevens of de app, dan ben je je bibliotheek kwijt. Je vrienden hebben elk hun eigen bibliotheek op hun eigen gsm.
-- **Eigen audiobestanden** werken offline en met het scherm uit. Op iPhone kan iOS de audio na een tijd stoppen.
+- **Eigen bestanden** werken offline en met het scherm uit. Op iPhone kan iOS de audio na een tijd stoppen. iPhone laat websites het volume niet regelen, dus **de fade werkt alleen op Android**.
+- **Videobestanden** nemen meer ruimte in dan audio, omdat het hele bestand bewaard wordt.
 - **TikTok-links** hebben internet nodig. Zonder internet worden ze grijs en overgeslagen. Op de achtergrond of met het scherm uit afspelen hangt af van de TikTok-speler en werkt meestal niet.
-- Upload alleen audio waarvoor je de rechten hebt.
+- Upload alleen audio en video waarvoor je de rechten hebt.
 
 ## Lokaal testen
 

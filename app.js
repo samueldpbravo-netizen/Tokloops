@@ -50,6 +50,39 @@ function imageToDataUrl(blob, size = 320) {
   });
 }
 
+// Haalt het middelste frame uit een (eigen) videobestand als vierkante JPEG-cover.
+function middleFrame(file, size = 320) {
+  return new Promise((resolve, reject) => {
+    const v = document.createElement("video");
+    const url = URL.createObjectURL(file);
+    const cleanup = () => { clearTimeout(timer); v.removeAttribute("src"); v.load(); URL.revokeObjectURL(url); };
+    const timer = setTimeout(() => { cleanup(); reject(new Error("Geen frame gevonden")); }, 10000);
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = "auto";
+    v.onloadedmetadata = () => {
+      const d = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+      v.currentTime = d / 2;
+    };
+    v.onseeked = () => {
+      try {
+        const w = v.videoWidth, h = v.videoHeight;
+        if (!w || !h) throw new Error("Geen beeld in dit bestand");
+        const s = Math.min(w, h);
+        const c = document.createElement("canvas");
+        c.width = size;
+        c.height = size;
+        c.getContext("2d").drawImage(v, (w - s) / 2, (h - s) / 2, s, s, 0, 0, size, size);
+        const data = c.toDataURL("image/jpeg", 0.8);
+        cleanup();
+        resolve(data);
+      } catch (err) { cleanup(); reject(err); }
+    };
+    v.onerror = () => { cleanup(); reject(new Error("Video niet leesbaar")); };
+    v.src = url;
+  });
+}
+
 function getDuration(file) {
   return new Promise((resolve) => {
     const a = document.createElement("audio");
@@ -245,6 +278,7 @@ const isPlaying = () => (state.mode === "tiktok" ? state.tt.playing : !audio.pau
 function updatePlayerUI() {
   const t = state.tracks.get(state.currentId);
   $("#player").classList.toggle("hidden", !t);
+  if (!t) closeNowPlaying();
   document.body.classList.toggle("has-player", !!t);
   if (t) {
     $("#pTitle").textContent = t.title;
@@ -252,6 +286,9 @@ function updatePlayerUI() {
     // Lege, transparante afbeelding als er geen cover is, zodat het vak blijft staan.
     $("#pCover").src = t.cover || "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
     setMediaSession(t);
+    $("#npTitle").textContent = t.title;
+    $("#npArtist").textContent = t.artist || "";
+    setImg($("#npCover"), t.cover);
   }
   const playing = isPlaying();
   $("#playBtn").classList.toggle("playing", playing);
@@ -269,6 +306,11 @@ function updateProgress() {
   $("#curTime").textContent = fmt(cur);
   $("#totTime").textContent = fmt(d);
 }
+
+// ---------- Nu aan het spelen (grote cover) ----------
+function openNowPlaying() { $("#np").classList.remove("hidden"); }
+function closeNowPlaying() { $("#np").classList.add("hidden"); }
+$("#npClose").onclick = closeNowPlaying;
 
 // ---------- Tabs & navigatie ----------
 function switchTab(name) {
@@ -350,7 +392,10 @@ $("#fileInput").onchange = async (e) => {
   for (const file of files) {
     const id = newId();
     try {
+      const isVideo = file.type.startsWith("video/");
       const duration = await getDuration(file);
+      // Bij een eigen videobestand: het middelste frame wordt de cover.
+      const cover = isVideo ? await middleFrame(file).catch(() => "") : "";
       await db.put("audio", file, id);
       state.localIds.add(id);
       await saveTrack({
@@ -358,7 +403,7 @@ $("#fileInput").onchange = async (e) => {
         kind: "file",
         title: file.name.replace(/\.[^.]+$/, ""),
         artist: "",
-        cover: "",
+        cover,
         duration,
         createdAt: Date.now(),
       });
@@ -541,6 +586,7 @@ async function playContext(ids, startId = null) {
   state.order = state.shuffle ? shuffled(playable, startId) : [...playable];
   state.pos = startId ? state.order.indexOf(startId) : 0;
   await loadCurrent(true);
+  if (state.mode === "audio" && state.currentId) openNowPlaying();
 }
 
 function skipMissing(id, msg) {
@@ -565,7 +611,7 @@ async function loadCurrent(autoplay) {
   if (!id) return;
   const t = state.tracks.get(id);
   if (!t) return skipMissing(id, "Nummer niet gevonden");
-  if (isLink(t)) return loadTikTok(t);
+  if (isLink(t)) { closeNowPlaying(); return loadTikTok(t); }
 
   closeTikTok();
   state.mode = "audio";
@@ -575,6 +621,8 @@ async function loadCurrent(autoplay) {
   state.currentObjUrl = URL.createObjectURL(blob);
   state.currentId = id;
   audio.src = state.currentObjUrl;
+  fadeInActive = false;
+  audio.volume = 1;
   renderAll();
   if (autoplay) audio.play().catch(() => {});
 }
@@ -649,14 +697,43 @@ function togglePlay() {
     audio.pause();
   }
 }
-function restartCurrent() {
-  if (state.mode === "tiktok") { ttSend("seekTo", 0); ttSend("play"); }
-  else { audio.currentTime = 0; audio.play().catch(() => {}); }
+function restartCurrent({ loop = false } = {}) {
+  if (state.mode === "tiktok") { ttSend("seekTo", 0); ttSend("play"); return; }
+  if (loop) { fadeInActive = true; audio.volume = 0; } // zacht opnieuw beginnen
+  audio.currentTime = 0;
+  audio.play().catch(() => {});
 }
+
+// --- Fade bij herhalen (eigen bestanden) ---
+// Op het einde zacht uitfaden en na elke herhaling zacht weer infaden.
+// De eerste keer afspelen begint gewoon op vol volume.
+const FADE_SECONDS = 1.5;
+let fadeInActive = false;
+const willLoop = () => state.repeat === "one" || (state.repeat === "all" && state.order.length === 1);
+function fadeLength() {
+  const d = audio.duration;
+  return Number.isFinite(d) && d > 0 ? Math.min(FADE_SECONDS, d * 0.2) : FADE_SECONDS;
+}
+function applyFade() {
+  if (state.mode !== "audio" || !state.currentObjUrl) return;
+  const t = audio.currentTime;
+  const d = audio.duration;
+  const f = fadeLength();
+  let v = 1;
+  if (fadeInActive) {
+    if (t < f) v = Math.min(v, t / f);
+    else fadeInActive = false;
+  }
+  if (willLoop() && Number.isFinite(d) && d - t < f) v = Math.min(v, Math.max(0, (d - t) / f));
+  const vol = Math.max(0, Math.min(1, v));
+  if (Math.abs(audio.volume - vol) > 0.005) audio.volume = vol;
+}
+// Vloeiend terwijl de app open is; met scherm uit via "timeupdate" hieronder.
+setInterval(() => { if (!audio.paused) applyFade(); }, 50);
 
 function next(manual = true) {
   if (!state.order.length) return;
-  if (!manual && state.repeat === "one") return restartCurrent();
+  if (!manual && willLoop()) return restartCurrent({ loop: true });
   let p = state.pos + 1;
   if (p >= state.order.length) {
     if (state.repeat !== "all") {
@@ -689,6 +766,7 @@ function toggleShuffle() {
 function stopPlayback() {
   releaseAudio();
   closeTikTok();
+  closeNowPlaying();
   Object.assign(state, { currentId: null, order: [], context: [], pos: -1, mode: "audio" });
   if ("mediaSession" in navigator) navigator.mediaSession.metadata = null;
   renderAll();
@@ -733,7 +811,7 @@ function syncMediaPosition() {
 }
 
 audio.addEventListener("ended", () => next(false));
-audio.addEventListener("timeupdate", updateProgress);
+audio.addEventListener("timeupdate", () => { applyFade(); updateProgress(); });
 audio.addEventListener("loadedmetadata", () => { updateProgress(); syncMediaPosition(); });
 audio.addEventListener("play", () => { updatePlayerUI(); syncMediaPosition(); });
 audio.addEventListener("pause", () => { updatePlayerUI(); syncMediaPosition(); });
@@ -757,7 +835,12 @@ $("#repeatBtn").onclick = () => {
   savePrefs();
   updatePlayerUI();
 };
-$("#pCover").onclick = () => { if (state.mode === "tiktok") $("#ttSheet").classList.remove("min"); };
+function openCurrentView() {
+  if (state.mode === "tiktok") $("#ttSheet").classList.remove("min");
+  else if (state.currentId) openNowPlaying();
+}
+$("#pCover").onclick = openCurrentView;
+$(".pinfo").onclick = openCurrentView;
 $("#seek").addEventListener("input", (e) => {
   const frac = e.target.value / 1000;
   if (state.mode === "tiktok") {

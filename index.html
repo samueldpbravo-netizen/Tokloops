@@ -33,7 +33,7 @@
       <div class="top-actions">
         <button id="pasteBtn" class="btn small primary">📋 Plak link</button>
         <label class="btn small">+ Upload
-          <input type="file" id="fileInput" accept="audio/*" multiple hidden>
+          <input type="file" id="fileInput" accept="audio/*,video/*" multiple hidden>
         </label>
         <button id="newPlaylistBtn" class="btn small">+ Playlist</button>
       </div>
@@ -65,6 +65,19 @@
       <button id="ttHide" class="btn small">Verbergen</button>
     </div>
     <div id="ttBody" class="tt-body"></div>
+  </div>
+
+  <!-- Nu aan het spelen: grote cover in het midden -->
+  <div id="np" class="np hidden">
+    <button id="npClose" class="btn small ghost np-close" aria-label="Sluiten">⌄ Sluiten</button>
+    <div class="np-art">
+      <span class="np-note" aria-hidden="true">♪</span>
+      <img id="npCover" alt="" hidden>
+    </div>
+    <div class="np-meta">
+      <div id="npTitle" class="np-title"></div>
+      <div id="npArtist" class="sub"></div>
+    </div>
   </div>
 
   <!-- Speler -->
