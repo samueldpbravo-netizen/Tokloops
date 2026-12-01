@@ -1,7 +1,7 @@
 // Service worker: laat de app offline openen.
 // Network-first: altijd de nieuwste versie als er internet is, anders uit de cache.
 // Verhoog CACHE bij grote wijzigingen zodat oude bestanden opgeruimd worden.
-const CACHE = "tokloops-v4";
+const CACHE = "tokloops-v5";
 const SHELL = [
   "./",
   "index.html",
@@ -13,6 +13,7 @@ const SHELL = [
   "icons/icon-512.png",
   "icons/icon-maskable-512.png",
   "icons/apple-touch-icon.png",
+  "vendor/lame.min.js",
 ];
 
 self.addEventListener("install", (event) => {

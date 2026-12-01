@@ -83,6 +83,64 @@ function middleFrame(file, size = 320) {
   });
 }
 
+// ---------- Geluid uit een eigen videobestand halen (mp3) ----------
+let lamePromise;
+function loadLame() {
+  lamePromise ??= new Promise((resolve, reject) => {
+    if (window.lamejs?.Mp3Encoder) return resolve(window.lamejs);
+    const s = document.createElement("script");
+    s.src = "vendor/lame.min.js";
+    s.onload = () => (window.lamejs?.Mp3Encoder ? resolve(window.lamejs) : reject(new Error("MP3-encoder niet geladen")));
+    s.onerror = () => { lamePromise = null; reject(new Error("MP3-encoder niet geladen")); };
+    document.head.appendChild(s);
+  });
+  return lamePromise;
+}
+
+async function decodeAudio(arrayBuffer) {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  let ctx;
+  try { ctx = new Ctx({ sampleRate: 44100 }); } catch { ctx = new Ctx(); }
+  try {
+    return await new Promise((resolve, reject) => {
+      const p = ctx.decodeAudioData(arrayBuffer, resolve, reject);
+      if (p?.then) p.then(resolve, reject);
+    });
+  } finally {
+    ctx.close?.().catch(() => {});
+  }
+}
+
+const toInt16 = (f32) => {
+  const out = new Int16Array(f32.length);
+  for (let i = 0; i < f32.length; i++) {
+    const v = Math.max(-1, Math.min(1, f32[i]));
+    out[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+  }
+  return out;
+};
+
+async function videoToMp3(file, kbps = 160) {
+  const [lame, buf] = await Promise.all([loadLame(), file.arrayBuffer()]);
+  const audioBuf = await decodeAudio(buf);
+  const channels = Math.min(2, audioBuf.numberOfChannels);
+  const encoder = new lame.Mp3Encoder(channels, audioBuf.sampleRate, kbps);
+  const left = toInt16(audioBuf.getChannelData(0));
+  const right = channels > 1 ? toInt16(audioBuf.getChannelData(1)) : null;
+  const parts = [];
+  const BLOCK = 1152 * 20;
+  for (let i = 0, n = 0; i < left.length; i += BLOCK, n++) {
+    const out = right
+      ? encoder.encodeBuffer(left.subarray(i, i + BLOCK), right.subarray(i, i + BLOCK))
+      : encoder.encodeBuffer(left.subarray(i, i + BLOCK));
+    if (out.length) parts.push(new Uint8Array(out));
+    if (n % 40 === 39) await new Promise((r) => setTimeout(r)); // scherm niet laten bevriezen
+  }
+  const end = encoder.flush();
+  if (end.length) parts.push(new Uint8Array(end));
+  return { blob: new Blob(parts, { type: "audio/mpeg" }), duration: audioBuf.duration };
+}
+
 function getDuration(file) {
   return new Promise((resolve) => {
     const a = document.createElement("audio");
@@ -393,10 +451,23 @@ $("#fileInput").onchange = async (e) => {
     const id = newId();
     try {
       const isVideo = file.type.startsWith("video/");
-      const duration = await getDuration(file);
-      // Bij een eigen videobestand: het middelste frame wordt de cover.
-      const cover = isVideo ? await middleFrame(file).catch(() => "") : "";
-      await db.put("audio", file, id);
+      let stored = file;
+      let duration = await getDuration(file);
+      let cover = "";
+      if (isVideo) {
+        // Eigen videobestand: middelste frame wordt de cover, en alleen het
+        // geluid wordt bewaard (als mp3). De video zelf wordt niet opgeslagen.
+        cover = await middleFrame(file).catch(() => "");
+        toast(`Geluid uit “${file.name}” halen…`);
+        try {
+          const mp3 = await videoToMp3(file);
+          stored = mp3.blob;
+          duration = mp3.duration;
+        } catch (err) {
+          toast("Geluid apart zetten lukte niet; de video wordt bewaard.");
+        }
+      }
+      await db.put("audio", stored, id);
       state.localIds.add(id);
       await saveTrack({
         id,
@@ -726,7 +797,7 @@ function applyFade() {
   }
   if (willLoop() && Number.isFinite(d) && d - t < f) v = Math.min(v, Math.max(0, (d - t) / f));
   const vol = Math.max(0, Math.min(1, v));
-  if (Math.abs(audio.volume - vol) > 0.005) audio.volume = vol;
+  if (audio.volume !== vol && (Math.abs(audio.volume - vol) > 0.005 || vol === 0 || vol === 1)) audio.volume = vol;
 }
 // Vloeiend terwijl de app open is; met scherm uit via "timeupdate" hieronder.
 setInterval(() => { if (!audio.paused) applyFade(); }, 50);
