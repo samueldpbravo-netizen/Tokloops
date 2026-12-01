@@ -1,0 +1,25 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Alleen deze e-mailadressen mogen de app gebruiken.
+    // Vervang de voorbeelden door jouw adres en dat van je twee vrienden.
+    function isAllowed() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [
+          "jij@gmail.com",
+          "vriend1@gmail.com",
+          "vriend2@gmail.com"
+        ];
+    }
+
+    match /tracks/{trackId} {
+      allow read, write: if isAllowed();
+    }
+
+    match /playlists/{playlistId} {
+      allow read, write: if isAllowed();
+    }
+  }
+}

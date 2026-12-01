@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0b0b0d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Tunes">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <title>Tunes</title>
+</head>
+<body>
+
+  <!-- Inloggen -->
+  <section id="login" class="login hidden">
+    <h1>Tunes</h1>
+    <button id="loginBtn" class="btn primary">Inloggen met Google</button>
+    <p id="loginError" class="error"></p>
+  </section>
+
+  <!-- App -->
+  <main id="app" class="hidden">
+    <header class="topbar">
+      <h1>Tunes</h1>
+      <div class="top-actions">
+        <label class="btn small">+ Upload
+          <input type="file" id="fileInput" accept="audio/*" multiple hidden>
+        </label>
+        <button id="newPlaylistBtn" class="btn small">+ Playlist</button>
+        <button id="logoutBtn" class="btn small ghost">Uit</button>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="library">Bibliotheek</button>
+      <button class="tab" data-tab="playlists">Playlists</button>
+    </nav>
+
+    <section id="tab-library" class="tab-panel">
+      <div class="pl-actions">
+        <button id="playAll" class="btn primary">▶ Speel alles</button>
+        <button id="shuffleAll" class="btn">🔀 Shuffle</button>
+      </div>
+      <ul id="trackList" class="list"></ul>
+    </section>
+
+    <section id="tab-playlists" class="tab-panel hidden">
+      <div id="playlistGrid" class="grid"></div>
+      <div id="playlistView" class="hidden"></div>
+    </section>
+  </main>
+
+  <!-- Speler -->
+  <div id="player" class="player hidden">
+    <img id="pCover" class="pcover" alt="">
+    <div class="pinfo">
+      <div id="pTitle" class="title"></div>
+      <div id="pArtist" class="sub"></div>
+    </div>
+    <button id="playBtn" class="icon big" aria-label="Afspelen">▶</button>
+    <div class="pctrl">
+      <button id="shuffleBtn" class="icon" aria-label="Shuffle">🔀</button>
+      <button id="prevBtn" class="icon" aria-label="Vorige">⏮</button>
+      <button id="nextBtn" class="icon" aria-label="Volgende">⏭</button>
+      <button id="repeatBtn" class="icon" aria-label="Herhalen">🔁</button>
+    </div>
+    <div class="seekrow">
+      <span id="curTime">0:00</span>
+      <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Positie">
+      <span id="totTime">0:00</span>
+    </div>
+  </div>
+
+  <!-- Nummer bewerken -->
+  <dialog id="trackDialog">
+    <form id="trackForm" class="dform">
+      <h2>Nummer bewerken</h2>
+      <img id="tCoverPreview" class="cover-preview" alt="" hidden>
+      <label>Cover
+        <input type="file" id="tCover" accept="image/*">
+      </label>
+      <button type="button" id="tCoverClear" class="btn small ghost">Cover verwijderen</button>
+      <label>Titel
+        <input type="text" id="tTitle" required>
+      </label>
+      <label>Artiest
+        <input type="text" id="tArtist">
+      </label>
+      <div class="dbtns">
+        <button type="button" id="tDelete" class="btn danger">Verwijderen</button>
+        <span class="grow"></span>
+        <button type="button" class="btn ghost" data-close>Annuleren</button>
+        <button class="btn primary">Opslaan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Playlist maken/bewerken -->
+  <dialog id="plDialog">
+    <form id="plForm" class="dform">
+      <h2 id="plTitle">Nieuwe playlist</h2>
+      <img id="plCoverPreview" class="cover-preview" alt="" hidden>
+      <label>Cover
+        <input type="file" id="plCover" accept="image/*">
+      </label>
+      <button type="button" id="plCoverClear" class="btn small ghost">Cover verwijderen</button>
+      <label>Naam
+        <input type="text" id="plName" required>
+      </label>
+      <div class="dbtns">
+        <span class="grow"></span>
+        <button type="button" class="btn ghost" data-close>Annuleren</button>
+        <button class="btn primary">Opslaan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Nummers aan playlist toevoegen -->
+  <dialog id="addDialog">
+    <form id="addForm" class="dform">
+      <h2>Nummers toevoegen</h2>
+      <div id="addList" class="list"></div>
+      <div class="dbtns">
+        <span class="grow"></span>
+        <button type="button" class="btn ghost" data-close>Annuleren</button>
+        <button class="btn primary">Opslaan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <audio id="audio" preload="metadata"></audio>
+  <div id="toast" class="toast" role="status"></div>
+
+  <script type="module" src="app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+  </script>
+</body>
+</html>
