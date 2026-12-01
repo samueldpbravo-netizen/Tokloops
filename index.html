@@ -4,18 +4,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0b0b0d">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Tunes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Tokloops">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
-  <title>Tunes</title>
+  <title>Tokloops</title>
 </head>
 <body>
 
   <!-- Inloggen -->
   <section id="login" class="login hidden">
-    <h1>Tunes</h1>
+    <h1>Tokloops</h1>
     <button id="loginBtn" class="btn primary">Inloggen met Google</button>
     <p id="loginError" class="error"></p>
   </section>
@@ -23,7 +26,7 @@
   <!-- App -->
   <main id="app" class="hidden">
     <header class="topbar">
-      <h1>Tunes</h1>
+      <h1>Tokloops</h1>
       <div class="top-actions">
         <label class="btn small">+ Upload
           <input type="file" id="fileInput" accept="audio/*" multiple hidden>
@@ -59,12 +62,24 @@
       <div id="pTitle" class="title"></div>
       <div id="pArtist" class="sub"></div>
     </div>
-    <button id="playBtn" class="icon big" aria-label="Afspelen">▶</button>
     <div class="pctrl">
-      <button id="shuffleBtn" class="icon" aria-label="Shuffle">🔀</button>
-      <button id="prevBtn" class="icon" aria-label="Vorige">⏮</button>
-      <button id="nextBtn" class="icon" aria-label="Volgende">⏭</button>
-      <button id="repeatBtn" class="icon" aria-label="Herhalen">🔁</button>
+      <button id="shuffleBtn" class="icon" aria-label="Shuffle">
+        <svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+      </button>
+      <button id="prevBtn" class="icon" aria-label="Vorige">
+        <svg viewBox="0 0 24 24"><path class="fill" d="M19 20 9 12l10-8v16Z"/><path d="M5 19V5"/></svg>
+      </button>
+      <button id="playBtn" class="icon big" aria-label="Afspelen">
+        <svg viewBox="0 0 24 24" class="i-play"><path class="fill" d="M7 4v16l13-8L7 4Z"/></svg>
+        <svg viewBox="0 0 24 24" class="i-pause"><path class="fill" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
+      </button>
+      <button id="nextBtn" class="icon" aria-label="Volgende">
+        <svg viewBox="0 0 24 24"><path class="fill" d="m5 4 10 8-10 8V4Z"/><path d="M19 5v14"/></svg>
+      </button>
+      <button id="repeatBtn" class="icon" aria-label="Herhalen">
+        <svg viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+        <span class="badge">1</span>
+      </button>
     </div>
     <div class="seekrow">
       <span id="curTime">0:00</span>
@@ -135,7 +150,7 @@
 
   <script type="module" src="app.js"></script>
   <script>
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   </script>
 </body>
 </html>

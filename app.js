@@ -1,7 +1,7 @@
 import { firebaseConfig } from "./firebase-config.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
-  getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signOut, onAuthStateChanged,
+  getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
@@ -29,6 +29,7 @@ const fmt = (s) => {
 const thumb = (src) => (src ? `<img class="thumb" src="${esc(src)}" alt="">` : `<div class="thumb"></div>`);
 const bigThumb = (src) => (src ? `<img class="big-thumb" src="${esc(src)}" alt="">` : `<div class="big-thumb"></div>`);
 const setImg = (el, src) => { el.src = src || ""; el.hidden = !src; };
+const countLabel = (n) => `${n} ${n === 1 ? "nummer" : "nummers"}`;
 const createdMs = (t) => t.createdAt?.toMillis?.() ?? Date.now();
 
 let toastTimer;
@@ -84,7 +85,7 @@ function getDuration(file) {
 let dbPromise;
 function openIdb() {
   dbPromise ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open("tunes-audio", 1);
+    const req = indexedDB.open("tokloops-audio", 1);
     req.onupgradeneeded = () => req.result.createObjectStore("audio");
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -136,26 +137,47 @@ $("#loginBtn").onclick = async () => {
 };
 $("#logoutBtn").onclick = () => { stopPlayback(); signOut(auth); };
 
+// Toont fouten van een inlog via redirect (gebruikt als popups geblokkeerd zijn).
+getRedirectResult(auth).catch((e) => { $("#loginError").textContent = e.message; });
+
 onAuthStateChanged(auth, (user) => {
   state.user = user;
   $("#login").classList.toggle("hidden", !!user);
   $("#app").classList.toggle("hidden", !user);
-  if (user) startListeners();
-  else stopListeners();
+  if (user) {
+    $("#loginError").textContent = "";
+    startListeners();
+    // Vraag de browser om de opgeslagen audio niet automatisch op te ruimen.
+    navigator.storage?.persist?.().catch(() => {});
+  } else {
+    stopListeners();
+  }
 });
+
+// Iemand die niet op de lijst in firestore.rules staat: terug naar het inlogscherm.
+function onListenError(e) {
+  if (e?.code !== "permission-denied") return alertErr(e);
+  stopPlayback();
+  signOut(auth).finally(() => {
+    $("#loginError").textContent =
+      `Geen toegang voor ${e.email || "dit account"}. Vraag om je e-mail toe te voegen aan de lijst.`;
+  });
+}
 
 // ---------- Firestore-luisteraars ----------
 let unsubs = [];
 function startListeners() {
   stopListeners();
+  const email = state.user?.email;
+  const onErr = (e) => onListenError(Object.assign(e, { email }));
   unsubs.push(onSnapshot(collection(db, "tracks"), (snap) => {
     state.tracks = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
     renderAll();
-  }, alertErr));
+  }, onErr));
   unsubs.push(onSnapshot(collection(db, "playlists"), (snap) => {
     state.playlists = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
     renderAll();
-  }, alertErr));
+  }, onErr));
   refreshLocalIds();
 }
 function stopListeners() {
@@ -189,7 +211,7 @@ function renderLibrary() {
     ? tracks.map((t) => {
         const local = state.localIds.has(t.id);
         return `
-          <li class="row ${local ? "" : "dim"}" data-id="${esc(t.id)}">
+          <li class="row ${local ? "" : "dim"} ${t.id === state.currentId ? "now" : ""}" data-id="${esc(t.id)}">
             ${thumb(t.cover)}
             <div class="meta">
               <div class="title">${esc(t.title)}</div>
@@ -202,13 +224,13 @@ function renderLibrary() {
 }
 
 function renderPlaylists() {
-  const pls = [...state.playlists.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const pls = [...state.playlists.values()].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
   $("#playlistGrid").innerHTML = pls.length
     ? pls.map((p) => `
         <button class="card" data-pl="${esc(p.id)}">
           ${thumb(p.cover)}
           <span>${esc(p.name)}</span>
-          <small>${(p.trackIds || []).length} nummers</small>
+          <small>${countLabel((p.trackIds || []).filter((id) => state.tracks.has(id)).length)}</small>
         </button>`).join("")
     : `<p class="empty">Nog geen playlists. Maak er een met “+ Playlist”.</p>`;
 }
@@ -223,7 +245,7 @@ function renderPlaylistView() {
       ${bigThumb(p.cover)}
       <div>
         <h2>${esc(p.name)}</h2>
-        <p class="sub">${ids.length} nummers</p>
+        <p class="sub">${countLabel(ids.length)}</p>
       </div>
     </div>
     <div class="pl-actions">
@@ -234,16 +256,18 @@ function renderPlaylistView() {
       <button class="btn small danger" data-action="delpl">Verwijderen</button>
     </div>
     <ol class="list">
-      ${ids.length ? ids.map((id) => {
+      ${ids.length ? ids.map((id, i) => {
         const t = state.tracks.get(id);
         const local = state.localIds.has(id);
         return `
-          <li class="row ${local ? "" : "dim"}" data-id="${esc(id)}">
+          <li class="row ${local ? "" : "dim"} ${id === state.currentId ? "now" : ""}" data-id="${esc(id)}">
             ${thumb(t.cover)}
             <div class="meta">
               <div class="title">${esc(t.title)}</div>
               <div class="sub">${esc(t.artist || "")}${local ? "" : " · niet op dit apparaat"}</div>
             </div>
+            <button class="icon" data-move="-1" data-id-move="${esc(id)}" aria-label="Omhoog" ${i === 0 ? "disabled" : ""}>↑</button>
+            <button class="icon" data-move="1" data-id-move="${esc(id)}" aria-label="Omlaag" ${i === ids.length - 1 ? "disabled" : ""}>↓</button>
             <button class="icon" data-remove="${esc(id)}" aria-label="Uit playlist halen">✕</button>
           </li>`;
       }).join("") : `<li class="empty">Lege playlist.</li>`}
@@ -259,10 +283,11 @@ function updatePlayerUI() {
     setImg($("#pCover"), t.cover);
     setMediaSession(t);
   }
-  $("#playBtn").textContent = audio.paused ? "▶" : "❚❚";
+  $("#playBtn").classList.toggle("playing", !audio.paused);
+  $("#playBtn").setAttribute("aria-label", audio.paused ? "Afspelen" : "Pauzeren");
   $("#shuffleBtn").classList.toggle("on", state.shuffle);
   $("#repeatBtn").classList.toggle("on", state.repeat !== "off");
-  $("#repeatBtn").textContent = state.repeat === "one" ? "🔂" : "🔁";
+  $("#repeatBtn").classList.toggle("one", state.repeat === "one");
 }
 
 function updateProgress() {
@@ -305,6 +330,16 @@ $("#playlistView").onclick = (e) => {
   const rm = e.target.closest("[data-remove]");
   if (rm) {
     updateDoc(doc(db, "playlists", p.id), { trackIds: arrayRemove(rm.dataset.remove) }).catch(alertErr);
+    return;
+  }
+  const mv = e.target.closest("[data-move]");
+  if (mv) {
+    const list = [...(p.trackIds || [])];
+    const from = list.indexOf(mv.dataset.idMove);
+    const to = from + Number(mv.dataset.move);
+    if (from < 0 || to < 0 || to >= list.length) return;
+    [list[from], list[to]] = [list[to], list[from]];
+    updateDoc(doc(db, "playlists", p.id), { trackIds: list }).catch(alertErr);
     return;
   }
   const action = e.target.closest("[data-action]")?.dataset.action;
@@ -404,7 +439,7 @@ async function loadCurrent(autoplay) {
   state.currentObjUrl = URL.createObjectURL(blob);
   state.currentId = id;
   audio.src = state.currentObjUrl;
-  updatePlayerUI();
+  renderAll(); // ook de "nu bezig"-markering in de lijsten bijwerken
   if (autoplay) audio.play().catch(() => {});
 }
 
@@ -445,7 +480,8 @@ function stopPlayback() {
   audio.load();
   if (state.currentObjUrl) URL.revokeObjectURL(state.currentObjUrl);
   Object.assign(state, { currentObjUrl: null, currentId: null, order: [], context: [], pos: -1 });
-  updatePlayerUI();
+  if ("mediaSession" in navigator) navigator.mediaSession.metadata = null;
+  renderAll();
 }
 
 function setMediaSession(t) {
@@ -453,7 +489,7 @@ function setMediaSession(t) {
   navigator.mediaSession.metadata = new MediaMetadata({
     title: t.title,
     artist: t.artist || "",
-    album: "Tunes",
+    album: "Tokloops",
     artwork: t.cover ? [{ src: t.cover, sizes: "320x320", type: "image/jpeg" }] : [],
   });
 }
@@ -467,11 +503,35 @@ if ("mediaSession" in navigator) {
   m.setActionHandler("seekto", (d) => { audio.currentTime = d.seekTime; });
 }
 
+// Zorgt dat de tijdlijn op het vergrendelscherm klopt.
+function syncMediaPosition() {
+  if (!("mediaSession" in navigator)) return;
+  navigator.mediaSession.playbackState = audio.paused ? "paused" : "playing";
+  if (navigator.mediaSession.setPositionState && Number.isFinite(audio.duration) && audio.duration > 0) {
+    try {
+      navigator.mediaSession.setPositionState({
+        duration: audio.duration,
+        playbackRate: audio.playbackRate,
+        position: Math.min(audio.currentTime, audio.duration),
+      });
+    } catch { /* sommige browsers weigeren dit; niet erg */ }
+  }
+}
+
 audio.addEventListener("ended", () => next(false));
 audio.addEventListener("timeupdate", updateProgress);
-audio.addEventListener("loadedmetadata", updateProgress);
-audio.addEventListener("play", updatePlayerUI);
-audio.addEventListener("pause", updatePlayerUI);
+audio.addEventListener("loadedmetadata", () => { updateProgress(); syncMediaPosition(); });
+audio.addEventListener("play", () => { updatePlayerUI(); syncMediaPosition(); });
+audio.addEventListener("pause", () => { updatePlayerUI(); syncMediaPosition(); });
+audio.addEventListener("seeked", syncMediaPosition);
+let errorStreak = 0; // voorkomt eindeloos doorspringen als niets afspeelbaar is
+audio.addEventListener("playing", () => { errorStreak = 0; });
+audio.addEventListener("error", () => {
+  if (!state.currentId) return; // src leeggemaakt door stopPlayback
+  errorStreak++;
+  toast("Dit bestand kan niet afgespeeld worden.");
+  if (state.order.length > 1 && errorStreak < state.order.length) next();
+});
 
 $("#playBtn").onclick = () => (audio.paused ? audio.play() : audio.pause());
 $("#nextBtn").onclick = () => next();
