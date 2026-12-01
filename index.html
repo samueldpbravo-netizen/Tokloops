@@ -16,23 +16,26 @@
 </head>
 <body>
 
-  <!-- Inloggen -->
-  <section id="login" class="login hidden">
-    <h1>Tokloops</h1>
-    <button id="loginBtn" class="btn primary">Inloggen met Google</button>
-    <p id="loginError" class="error"></p>
-  </section>
+  <!-- Voorstel: TikTok-link gevonden op het klembord -->
+  <div id="suggest" class="suggest hidden" role="alertdialog" aria-labelledby="suggestTitle">
+    <div class="meta">
+      <div id="suggestTitle" class="title">TikTok-link gevonden</div>
+      <div id="suggestLink" class="sub"></div>
+    </div>
+    <button id="suggestDismiss" class="btn small ghost">Negeer</button>
+    <button id="suggestAdd" class="btn small primary">Toevoegen</button>
+  </div>
 
   <!-- App -->
-  <main id="app" class="hidden">
+  <main id="app">
     <header class="topbar">
       <h1>Tokloops</h1>
       <div class="top-actions">
+        <button id="pasteBtn" class="btn small primary">📋 Plak link</button>
         <label class="btn small">+ Upload
           <input type="file" id="fileInput" accept="audio/*" multiple hidden>
         </label>
         <button id="newPlaylistBtn" class="btn small">+ Playlist</button>
-        <button id="logoutBtn" class="btn small ghost">Uit</button>
       </div>
     </header>
 
@@ -55,6 +58,15 @@
     </section>
   </main>
 
+  <!-- TikTok-video (officiële ingesloten speler, alleen online) -->
+  <div id="ttSheet" class="tt-sheet hidden">
+    <div class="tt-bar">
+      <a id="ttOpen" class="btn small ghost" target="_blank" rel="noopener">Open in TikTok</a>
+      <button id="ttHide" class="btn small">Verbergen</button>
+    </div>
+    <div id="ttBody" class="tt-body"></div>
+  </div>
+
   <!-- Speler -->
   <div id="player" class="player hidden">
     <img id="pCover" class="pcover" alt="">
@@ -62,6 +74,7 @@
       <div id="pTitle" class="title"></div>
       <div id="pArtist" class="sub"></div>
     </div>
+    <button id="videoBtn" class="btn small hidden" aria-label="Video tonen of verbergen">Video</button>
     <div class="pctrl">
       <button id="shuffleBtn" class="icon" aria-label="Shuffle">
         <svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
@@ -103,6 +116,7 @@
       <label>Artiest
         <input type="text" id="tArtist">
       </label>
+      <a id="tLink" class="link" target="_blank" rel="noopener" hidden>Open in TikTok ↗</a>
       <div class="dbtns">
         <button type="button" id="tDelete" class="btn danger">Verwijderen</button>
         <span class="grow"></span>
@@ -141,6 +155,21 @@
         <span class="grow"></span>
         <button type="button" class="btn ghost" data-close>Annuleren</button>
         <button class="btn primary">Opslaan</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Link handmatig plakken (als het klembord niet gelezen mag worden) -->
+  <dialog id="linkDialog">
+    <form id="linkForm" class="dform">
+      <h2>TikTok-link toevoegen</h2>
+      <label>Plak hier de link
+        <input type="text" id="linkInput" inputmode="url" autocomplete="off" placeholder="https://www.tiktok.com/@…/video/…">
+      </label>
+      <div class="dbtns">
+        <span class="grow"></span>
+        <button type="button" class="btn ghost" data-close>Annuleren</button>
+        <button class="btn primary">Toevoegen</button>
       </div>
     </form>
   </dialog>

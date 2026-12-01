@@ -1,8 +1,12 @@
 # Tokloops
 
-Een kleine muziekspeler voor jou en twee vrienden: gedeelde playlists, shuffle en herhalen, titels en covers bewerken, inloggen met Google, en installeerbaar op je beginscherm.
+Een muziekspeler voor op je gsm, met playlists, shuffle en herhalen. Je kunt titels en covers aanpassen. **Alles wordt op je gsm zelf bewaard**: er is geen account, geen server en geen Firebase nodig.
 
-Audio wordt **alleen** afgespeeld uit bestanden die je zelf uploadt. Titels, covers en playlists zijn gedeeld via Firestore.
+## Wat je kunt toevoegen
+
+- **Eigen audiobestanden** via "+ Upload". Ze worden in de app op je gsm opgeslagen en spelen ook offline en met je scherm uit.
+- **TikTok-links.** Kopieer een link in TikTok (Delen → Link kopiëren) en open Tokloops: de app stelt de link automatisch voor om toe te voegen. Titel, maker en thumbnail worden er automatisch bij gezet.
+  - Een TikTok-link speelt af in de **officiële TikTok-speler** in de app, met je playlists, shuffle en herhalen. Daarvoor heb je internet nodig: de audio wordt niet gedownload.
 
 ## Bestanden
 
@@ -10,65 +14,46 @@ Audio wordt **alleen** afgespeeld uit bestanden die je zelf uploadt. Titels, cov
 |---|---|
 | `index.html` | Interface |
 | `style.css` | Opmaak (donker thema) |
-| `app.js` | Logica: login, database, speler, playlists |
-| `firebase-config.js` | **Jouw** Firebase-config (invullen) |
-| `firestore.rules` | Toegang: alleen de drie e-mailadressen |
-| `firebase.json` | Instellingen voor `firebase deploy` (hosting en regels) |
-| `sw.js` / `manifest.json` / `icons/` | Offline werken en installeren op je beginscherm |
+| `app.js` | Alles: opslag op het toestel, speler, playlists, links |
+| `sw.js` / `manifest.json` / `icons/` | Offline openen, installeren op je beginscherm, en "Delen naar Tokloops" |
 
-## Setup (eenmalig, ±15 minuten)
+## Online zetten (gratis, via GitHub Pages)
 
-1. **Project maken:** ga naar https://console.firebase.google.com en kies *Add project*. Google Analytics is niet nodig.
-2. **Google-login:** ga naar *Build → Authentication → Get started → Sign-in method → Google*, zet het aan en kies een support-e-mail.
-3. **Database:** ga naar *Build → Firestore Database → Create database*. Kies *production mode* en een Europese locatie (bijvoorbeeld `eur3`).
-4. **E-mailadressen:** vervang in `firestore.rules` de drie voorbeeldadressen door het jouwe en dat van je vrienden. Gebruik exact de Gmail-adressen waarmee jullie inloggen.
-5. **Config:** ga naar *Project settings (tandwiel) → General → Your apps → Web (`</>`)*. Registreer de app en vink Firebase Hosting **niet** aan. Kopieer de waarden uit `firebaseConfig` naar `firebase-config.js`.
-6. **Online zetten** (op een computer met Node.js, vanuit deze map):
+De app is een gewone statische website. Hij moet via **https** bereikbaar zijn, anders werken installeren en het klembord niet.
 
-```bash
-npm install -g firebase-tools
-```
-
-```bash
-firebase login
-```
-
-```bash
-firebase use --add
-```
-
-Kies je project en typ `default` als alias.
-
-```bash
-firebase deploy
-```
-
-Dit zet de site **en** de databaseregels in één keer online. Op het einde krijg je een link zoals `https://<project>.web.app`.
-
-De domeinen `*.web.app` en `*.firebaseapp.com` zijn automatisch toegestaan voor Google-login. Gebruik je een eigen domein, voeg het dan toe onder *Authentication → Settings → Authorized domains*.
+1. Ga op GitHub naar deze repo → **Settings → Pages**.
+2. Kies bij *Build and deployment*: **Deploy from a branch**, branch **main** en map **/ (root)**. Klik op *Save*.
+3. Na een minuut staat de app op `https://<gebruikersnaam>.github.io/Tokloops/`.
 
 ## Op je gsm zetten
 
-**Android (Chrome):** open de link, tik op ⋮ en kies *Toevoegen aan startscherm* of *App installeren*.
+**Android (Chrome):** open de link, tik op ⋮ en kies *App installeren* (of *Toevoegen aan startscherm*).
 
 **iPhone (Safari):** open de link, tik op Delen en kies *Zet op beginscherm*.
 
-Open daarna de app vanaf je beginscherm en log in met Google.
+## Links toevoegen
+
+| Manier | Hoe |
+|---|---|
+| **Automatisch** | Kopieer een TikTok-link en ga terug naar Tokloops. Bovenaan verschijnt "TikTok-link gevonden" met *Toevoegen* of *Negeer*. De eerste keer vraagt je gsm toestemming om het klembord te lezen: kies *Toestaan*. |
+| **Delen** (Android, geïnstalleerde app) | In TikTok: Delen → meer → **Tokloops**. |
+| **Plak link** | Tik op "📋 Plak link". Op iPhone werkt het klembord alleen zo, omdat iOS lezen zonder tik niet toelaat. |
+
+Een link die je negeert, wordt niet opnieuw voorgesteld. Een link die al in je bibliotheek staat ook niet.
 
 ## Gebruik
 
-- **Uploaden:** met "+ Upload" kies je audiobestanden op je gsm. Ze worden in de app op die gsm bewaard, dus afspelen werkt zonder internet.
-- **Bewerken:** met ✎ naast een nummer pas je titel, artiest en cover aan. Covers worden automatisch vierkant gemaakt.
-- **Playlists:** "+ Playlist" maakt een nieuwe. In een playlist kun je nummers toevoegen (+ Nummers), de volgorde aanpassen (↑ ↓), nummers eruit halen (✕), en de naam of cover wijzigen.
-- **Speler:** shuffle, vorige, afspelen/pauzeren, volgende, en herhalen (alles of één nummer).
-- **Vergrendelscherm:** de speler verschijnt op je vergrendelscherm en in je meldingen, en speelt door met het scherm uit.
+- **Bewerken:** met ✎ pas je de titel, artiest en cover aan. Bij een link staat daar ook "Open in TikTok".
+- **Playlists:** "+ Playlist" maakt een nieuwe. In een playlist kun je nummers toevoegen, de volgorde wijzigen (↑ ↓), nummers eruit halen (✕), en de naam of cover aanpassen.
+- **Speler:** shuffle, vorige, afspelen/pauzeren, volgende, en herhalen (alles of één nummer). Shuffle en herhalen worden onthouden.
+- **TikTok-video:** speelt een link, dan zie je de video boven de speler. Met *Verbergen* of de knop *Video* klap je hem in en uit.
 
-## Beperkingen
+## Goed om te weten
 
-- **Audio staat per apparaat.** Je vrienden zien jouw nummers in de lijst, maar grijs met "niet op dit apparaat", tot ze dat bestand op hun eigen gsm uploaden. Audio delen tussen gsm's kan met Firebase Storage, maar dat vraagt het betaalde Blaze-abonnement.
-- **Afspelen met het scherm uit** werkt het best in de geïnstalleerde app op Android. Op iPhone is dat minder betrouwbaar: iOS kan de audio na een tijd stoppen.
-- Wie inlogt zonder op de lijst in `firestore.rules` te staan, krijgt de melding "Geen toegang" en wordt weer uitgelogd.
-- Upload alleen audio waarvoor jij of je vrienden de rechten hebben.
+- **Alles staat op één gsm.** Wis je de websitegegevens of de app, dan ben je je bibliotheek kwijt. Je vrienden hebben elk hun eigen bibliotheek op hun eigen gsm.
+- **Eigen audiobestanden** werken offline en met het scherm uit. Op iPhone kan iOS de audio na een tijd stoppen.
+- **TikTok-links** hebben internet nodig. Zonder internet worden ze grijs en overgeslagen. Op de achtergrond of met het scherm uit afspelen hangt af van de TikTok-speler en werkt meestal niet.
+- Upload alleen audio waarvoor je de rechten hebt.
 
 ## Lokaal testen
 
@@ -76,4 +61,4 @@ Open daarna de app vanaf je beginscherm en log in met Google.
 npx serve .
 ```
 
-Open daarna http://localhost:3000. `localhost` is standaard toegestaan voor Google-login.
+Open daarna http://localhost:3000.

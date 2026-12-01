@@ -1,21 +1,8 @@
-import { firebaseConfig } from "./firebase-config.js";
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import {
-  getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {
-  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp, arrayRemove,
-} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+// Tokloops — alles wordt lokaal op het toestel bewaard (IndexedDB).
+// Geen account, geen server: nummers, covers, playlists en audio staan op je gsm.
 
-// ---------- Setup ----------
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = initializeFirestore(app, {
-  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
-});
-const provider = new GoogleAuthProvider();
 const audio = document.getElementById("audio");
+const TT_ORIGIN = "https://www.tiktok.com";
 
 // ---------- Helpers ----------
 const $ = (s) => document.querySelector(s);
@@ -23,14 +10,16 @@ const $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s = "") =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const fmt = (s) => {
-  if (!Number.isFinite(s)) return "0:00";
+  if (!Number.isFinite(s) || s < 0) return "0:00";
   return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 };
 const thumb = (src) => (src ? `<img class="thumb" src="${esc(src)}" alt="">` : `<div class="thumb"></div>`);
 const bigThumb = (src) => (src ? `<img class="big-thumb" src="${esc(src)}" alt="">` : `<div class="big-thumb"></div>`);
 const setImg = (el, src) => { el.src = src || ""; el.hidden = !src; };
 const countLabel = (n) => `${n} ${n === 1 ? "nummer" : "nummers"}`;
-const createdMs = (t) => t.createdAt?.toMillis?.() ?? Date.now();
+const newId = () =>
+  globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+const isLink = (t) => t?.kind === "tiktok";
 
 let toastTimer;
 function toast(msg) {
@@ -40,25 +29,19 @@ function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove("show"), 2800);
 }
-function alertErr(e) {
-  toast(e?.code === "permission-denied"
-    ? "Geen toegang. Staat je e-mail op de lijst in Firestore-regels?"
-    : `Fout: ${e?.message || e}`);
-}
+const showErr = (e) => toast(`Fout: ${e?.message || e}`);
 
-// Compresseert een afbeelding tot een vierkante JPEG (320px) als data-URL.
-function imageToDataUrl(file, size = 320) {
+// Maakt van een afbeelding (File/Blob) een vierkante JPEG van 320px als data-URL.
+function imageToDataUrl(blob, size = 320) {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    const url = URL.createObjectURL(file);
+    const url = URL.createObjectURL(blob);
     img.onload = () => {
       const s = Math.min(img.width, img.height);
-      const sx = (img.width - s) / 2;
-      const sy = (img.height - s) / 2;
       const c = document.createElement("canvas");
       c.width = size;
       c.height = size;
-      c.getContext("2d").drawImage(img, sx, sy, s, s, 0, 0, size, size);
+      c.getContext("2d").drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
       URL.revokeObjectURL(url);
       resolve(c.toDataURL("image/jpeg", 0.8));
     };
@@ -79,119 +62,103 @@ function getDuration(file) {
   });
 }
 
-// ---------- Lokale audio (IndexedDB, werkt offline) ----------
-// Audio blijft op het apparaat waarop je hem uploadt. Metadata (titel, cover,
-// playlists) staat in Firestore en is voor alle drie gedeeld.
+// ---------- Opslag op het toestel (IndexedDB) ----------
 let dbPromise;
-function openIdb() {
+function openDb() {
   dbPromise ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open("tokloops-audio", 1);
-    req.onupgradeneeded = () => req.result.createObjectStore("audio");
+    const req = indexedDB.open("tokloops", 1);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      d.createObjectStore("audio");                       // id -> Blob
+      d.createObjectStore("tracks", { keyPath: "id" });   // nummers en links
+      d.createObjectStore("playlists", { keyPath: "id" });
+      d.createObjectStore("meta");                        // instellingen
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
   return dbPromise;
 }
-function idbTx(mode, fn) {
-  return openIdb().then((conn) => new Promise((resolve, reject) => {
-    const tx = conn.transaction("audio", mode);
-    const req = fn(tx.objectStore("audio"));
-    tx.oncomplete = () => resolve(req?.result);
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
+function tx(storeName, mode, fn) {
+  return openDb().then((conn) => new Promise((resolve, reject) => {
+    const t = conn.transaction(storeName, mode);
+    const req = fn(t.objectStore(storeName));
+    t.oncomplete = () => resolve(req?.result);
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error);
   }));
 }
-const saveAudio = (id, blob) => idbTx("readwrite", (s) => s.put(blob, id));
-const deleteAudio = (id) => idbTx("readwrite", (s) => s.delete(id));
-const loadAudio = (id) => idbTx("readonly", (s) => s.get(id));
-const listAudioIds = () => idbTx("readonly", (s) => s.getAllKeys());
+const db = {
+  get: (s, k) => tx(s, "readonly", (o) => o.get(k)),
+  all: (s) => tx(s, "readonly", (o) => o.getAll()),
+  keys: (s) => tx(s, "readonly", (o) => o.getAllKeys()),
+  put: (s, v, k) => tx(s, "readwrite", (o) => (k === undefined ? o.put(v) : o.put(v, k))),
+  del: (s, k) => tx(s, "readwrite", (o) => o.delete(k)),
+};
 
 // ---------- State ----------
 const state = {
-  user: null,
-  tracks: new Map(),     // id -> track (Firestore)
-  playlists: new Map(),  // id -> playlist (Firestore)
-  localIds: new Set(),   // track-ids waarvan de audio op dit apparaat staat
+  tracks: new Map(),     // id -> { id, kind: "file" | "tiktok", title, artist, cover, ... }
+  playlists: new Map(),  // id -> { id, name, cover, trackIds, createdAt }
+  localIds: new Set(),   // ids waarvan het audiobestand op dit toestel staat
   openPlaylistId: null,
-  context: [],           // speellijst waaruit gekozen wordt (alleen met audio)
-  order: [],             // volgorde van afspelen (shuffled of niet)
+  context: [],
+  order: [],
   pos: -1,
   shuffle: false,
   repeat: "off",         // off | all | one
   currentId: null,
   currentObjUrl: null,
+  mode: "audio",         // "audio" (eigen bestand) of "tiktok" (ingesloten speler)
+  tt: { playing: false, time: 0, duration: 0 },
+  suggestion: null,
 };
 
-// ---------- Auth ----------
-$("#loginBtn").onclick = async () => {
-  $("#loginError").textContent = "";
-  try {
-    await signInWithPopup(auth, provider);
-  } catch (e) {
-    if (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment") {
-      await signInWithRedirect(auth, provider);
-    } else {
-      $("#loginError").textContent = e.message;
-    }
-  }
-};
-$("#logoutBtn").onclick = () => { stopPlayback(); signOut(auth); };
-
-// Toont fouten van een inlog via redirect (gebruikt als popups geblokkeerd zijn).
-getRedirectResult(auth).catch((e) => { $("#loginError").textContent = e.message; });
-
-onAuthStateChanged(auth, (user) => {
-  state.user = user;
-  $("#login").classList.toggle("hidden", !!user);
-  $("#app").classList.toggle("hidden", !user);
-  if (user) {
-    $("#loginError").textContent = "";
-    startListeners();
-    // Vraag de browser om de opgeslagen audio niet automatisch op te ruimen.
-    navigator.storage?.persist?.().catch(() => {});
-  } else {
-    stopListeners();
-  }
-});
-
-// Iemand die niet op de lijst in firestore.rules staat: terug naar het inlogscherm.
-function onListenError(e) {
-  if (e?.code !== "permission-denied") return alertErr(e);
-  stopPlayback();
-  signOut(auth).finally(() => {
-    $("#loginError").textContent =
-      `Geen toegang voor ${e.email || "dit account"}. Vraag om je e-mail toe te voegen aan de lijst.`;
-  });
-}
-
-// ---------- Firestore-luisteraars ----------
-let unsubs = [];
-function startListeners() {
-  stopListeners();
-  const email = state.user?.email;
-  const onErr = (e) => onListenError(Object.assign(e, { email }));
-  unsubs.push(onSnapshot(collection(db, "tracks"), (snap) => {
-    state.tracks = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
-    renderAll();
-  }, onErr));
-  unsubs.push(onSnapshot(collection(db, "playlists"), (snap) => {
-    state.playlists = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
-    renderAll();
-  }, onErr));
-  refreshLocalIds();
-}
-function stopListeners() {
-  unsubs.forEach((u) => u());
-  unsubs = [];
-}
-async function refreshLocalIds() {
-  try {
-    state.localIds = new Set(await listAudioIds());
-  } catch {
-    state.localIds = new Set();
-  }
+// ---------- Opslaan / wijzigen ----------
+async function saveTrack(t) {
+  await db.put("tracks", t);
+  state.tracks.set(t.id, t);
   renderAll();
 }
+async function updateTrack(id, patch) {
+  const t = state.tracks.get(id);
+  if (!t) return;
+  const next = { ...t, ...patch };
+  await db.put("tracks", next);
+  state.tracks.set(id, next);
+  renderAll();
+}
+async function savePlaylist(p) {
+  await db.put("playlists", p);
+  state.playlists.set(p.id, p);
+  renderAll();
+}
+async function updatePlaylist(id, patch) {
+  const p = state.playlists.get(id);
+  if (!p) return;
+  await savePlaylist({ ...p, ...patch });
+}
+
+// ---------- Opstarten ----------
+async function init() {
+  try {
+    const [tracks, playlists, audioKeys, prefs] = await Promise.all([
+      db.all("tracks"), db.all("playlists"), db.keys("audio"), db.get("meta", "prefs"),
+    ]);
+    state.tracks = new Map(tracks.map((t) => [t.id, t]));
+    state.playlists = new Map(playlists.map((p) => [p.id, p]));
+    state.localIds = new Set(audioKeys);
+    if (prefs) { state.shuffle = !!prefs.shuffle; state.repeat = prefs.repeat || "off"; }
+  } catch (e) {
+    toast(`Opslag niet beschikbaar: ${e?.message || e}`);
+  }
+  renderAll();
+  // Vraag de browser om je opgeslagen audio niet automatisch op te ruimen.
+  navigator.storage?.persist?.().catch(() => {});
+  handleSharedLink();
+  checkClipboard();
+}
+const savePrefs = () => db.put("meta", { shuffle: state.shuffle, repeat: state.repeat }, "prefs").catch(() => {});
 
 // ---------- Rendering ----------
 function renderAll() {
@@ -201,26 +168,35 @@ function renderAll() {
   updatePlayerUI();
 }
 
-function sortedTracks() {
-  return [...state.tracks.values()].sort((a, b) => createdMs(b) - createdMs(a));
+const sortedTracks = () => [...state.tracks.values()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+function isPlayable(id) {
+  const t = state.tracks.get(id);
+  if (!t) return false;
+  return isLink(t) ? navigator.onLine : state.localIds.has(id);
+}
+
+function trackRow(t, extraButtons) {
+  const playable = isPlayable(t.id);
+  const note = isLink(t)
+    ? `<span class="tag">TikTok</span>`
+    : (state.localIds.has(t.id) ? "" : " · niet op dit apparaat");
+  return `
+    <li class="row ${playable ? "" : "dim"} ${t.id === state.currentId ? "now" : ""}" data-id="${esc(t.id)}">
+      ${thumb(t.cover)}
+      <div class="meta">
+        <div class="title">${esc(t.title)}</div>
+        <div class="sub">${note}${esc(t.artist || "")}</div>
+      </div>
+      ${extraButtons}
+    </li>`;
 }
 
 function renderLibrary() {
   const tracks = sortedTracks();
   $("#trackList").innerHTML = tracks.length
-    ? tracks.map((t) => {
-        const local = state.localIds.has(t.id);
-        return `
-          <li class="row ${local ? "" : "dim"} ${t.id === state.currentId ? "now" : ""}" data-id="${esc(t.id)}">
-            ${thumb(t.cover)}
-            <div class="meta">
-              <div class="title">${esc(t.title)}</div>
-              <div class="sub">${esc(t.artist || "")}${local ? "" : " · niet op dit apparaat"}</div>
-            </div>
-            <button class="icon" data-edit="${esc(t.id)}" aria-label="Bewerken">✎</button>
-          </li>`;
-      }).join("")
-    : `<li class="empty">Nog geen nummers. Tik op “+ Upload” om een audiobestand toe te voegen.</li>`;
+    ? tracks.map((t) => trackRow(t, `<button class="icon" data-edit="${esc(t.id)}" aria-label="Bewerken">✎</button>`)).join("")
+    : `<li class="empty">Nog niets hier. Kopieer een TikTok-link of tik op “+ Upload” om een audiobestand toe te voegen.</li>`;
 }
 
 function renderPlaylists() {
@@ -256,44 +232,41 @@ function renderPlaylistView() {
       <button class="btn small danger" data-action="delpl">Verwijderen</button>
     </div>
     <ol class="list">
-      ${ids.length ? ids.map((id, i) => {
-        const t = state.tracks.get(id);
-        const local = state.localIds.has(id);
-        return `
-          <li class="row ${local ? "" : "dim"} ${id === state.currentId ? "now" : ""}" data-id="${esc(id)}">
-            ${thumb(t.cover)}
-            <div class="meta">
-              <div class="title">${esc(t.title)}</div>
-              <div class="sub">${esc(t.artist || "")}${local ? "" : " · niet op dit apparaat"}</div>
-            </div>
-            <button class="icon" data-move="-1" data-id-move="${esc(id)}" aria-label="Omhoog" ${i === 0 ? "disabled" : ""}>↑</button>
-            <button class="icon" data-move="1" data-id-move="${esc(id)}" aria-label="Omlaag" ${i === ids.length - 1 ? "disabled" : ""}>↓</button>
-            <button class="icon" data-remove="${esc(id)}" aria-label="Uit playlist halen">✕</button>
-          </li>`;
-      }).join("") : `<li class="empty">Lege playlist.</li>`}
+      ${ids.length ? ids.map((id, i) => trackRow(state.tracks.get(id), `
+          <button class="icon" data-move="-1" data-id-move="${esc(id)}" aria-label="Omhoog" ${i === 0 ? "disabled" : ""}>↑</button>
+          <button class="icon" data-move="1" data-id-move="${esc(id)}" aria-label="Omlaag" ${i === ids.length - 1 ? "disabled" : ""}>↓</button>
+          <button class="icon" data-remove="${esc(id)}" aria-label="Uit playlist halen">✕</button>`)).join("")
+        : `<li class="empty">Lege playlist.</li>`}
     </ol>`;
 }
+
+const isPlaying = () => (state.mode === "tiktok" ? state.tt.playing : !audio.paused);
 
 function updatePlayerUI() {
   const t = state.tracks.get(state.currentId);
   $("#player").classList.toggle("hidden", !t);
+  document.body.classList.toggle("has-player", !!t);
   if (t) {
     $("#pTitle").textContent = t.title;
     $("#pArtist").textContent = t.artist || "";
-    setImg($("#pCover"), t.cover);
+    // Lege, transparante afbeelding als er geen cover is, zodat het vak blijft staan.
+    $("#pCover").src = t.cover || "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
     setMediaSession(t);
   }
-  $("#playBtn").classList.toggle("playing", !audio.paused);
-  $("#playBtn").setAttribute("aria-label", audio.paused ? "Afspelen" : "Pauzeren");
+  const playing = isPlaying();
+  $("#playBtn").classList.toggle("playing", playing);
+  $("#playBtn").setAttribute("aria-label", playing ? "Pauzeren" : "Afspelen");
   $("#shuffleBtn").classList.toggle("on", state.shuffle);
   $("#repeatBtn").classList.toggle("on", state.repeat !== "off");
   $("#repeatBtn").classList.toggle("one", state.repeat === "one");
+  $("#videoBtn").classList.toggle("hidden", state.mode !== "tiktok");
 }
 
 function updateProgress() {
-  const d = audio.duration || 0;
-  $("#seek").value = d ? (audio.currentTime / d) * 1000 : 0;
-  $("#curTime").textContent = fmt(audio.currentTime);
+  const cur = state.mode === "tiktok" ? state.tt.time : audio.currentTime;
+  const d = (state.mode === "tiktok" ? state.tt.duration : audio.duration) || 0;
+  $("#seek").value = d ? (cur / d) * 1000 : 0;
+  $("#curTime").textContent = fmt(cur);
   $("#totTime").textContent = fmt(d);
 }
 
@@ -329,7 +302,7 @@ $("#playlistView").onclick = (e) => {
 
   const rm = e.target.closest("[data-remove]");
   if (rm) {
-    updateDoc(doc(db, "playlists", p.id), { trackIds: arrayRemove(rm.dataset.remove) }).catch(alertErr);
+    updatePlaylist(p.id, { trackIds: (p.trackIds || []).filter((x) => x !== rm.dataset.remove) }).catch(showErr);
     return;
   }
   const mv = e.target.closest("[data-move]");
@@ -339,7 +312,7 @@ $("#playlistView").onclick = (e) => {
     const to = from + Number(mv.dataset.move);
     if (from < 0 || to < 0 || to >= list.length) return;
     [list[from], list[to]] = [list[to], list[from]];
-    updateDoc(doc(db, "playlists", p.id), { trackIds: list }).catch(alertErr);
+    updatePlaylist(p.id, { trackIds: list }).catch(showErr);
     return;
   }
   const action = e.target.closest("[data-action]")?.dataset.action;
@@ -347,7 +320,7 @@ $("#playlistView").onclick = (e) => {
     switch (action) {
       case "back": return closePlaylist();
       case "play": return playContext(ids);
-      case "shuffle": state.shuffle = true; return playContext(ids);
+      case "shuffle": state.shuffle = true; savePrefs(); return playContext(ids);
       case "add": return openAddDialog();
       case "editpl": return openPlaylistDialog(p.id);
       case "delpl": return deletePlaylist(p.id);
@@ -365,36 +338,181 @@ $("#trackList").onclick = (e) => {
 };
 
 $("#playAll").onclick = () => playContext(sortedTracks().map((t) => t.id));
-$("#shuffleAll").onclick = () => { state.shuffle = true; playContext(sortedTracks().map((t) => t.id)); };
+$("#shuffleAll").onclick = () => { state.shuffle = true; savePrefs(); playContext(sortedTracks().map((t) => t.id)); };
 $("#newPlaylistBtn").onclick = () => openPlaylistDialog(null);
 
-// ---------- Upload ----------
+// ---------- Eigen audiobestanden uploaden ----------
 $("#fileInput").onchange = async (e) => {
   const files = [...e.target.files];
   e.target.value = "";
-  if (!files.length || !state.user) return;
-  toast(`Uploaden: ${files.length} bestand(en)…`);
+  if (!files.length) return;
+  toast(`Toevoegen: ${files.length} bestand(en)…`);
   for (const file of files) {
-    const ref = doc(collection(db, "tracks"));
-    const duration = await getDuration(file);
+    const id = newId();
     try {
-      await saveAudio(ref.id, file);
-    } catch {
-      toast(`Opslaan van “${file.name}” mislukt`);
-      continue;
+      const duration = await getDuration(file);
+      await db.put("audio", file, id);
+      state.localIds.add(id);
+      await saveTrack({
+        id,
+        kind: "file",
+        title: file.name.replace(/\.[^.]+$/, ""),
+        artist: "",
+        cover: "",
+        duration,
+        createdAt: Date.now(),
+      });
+    } catch (err) {
+      toast(`Opslaan van “${file.name}” mislukt: ${err?.message || err}`);
     }
-    state.localIds.add(ref.id);
-    setDoc(ref, {
-      title: file.name.replace(/\.[^.]+$/, ""),
-      artist: "",
-      cover: "",
-      duration,
-      ownerId: state.user.uid,
-      createdAt: serverTimestamp(),
-    }).catch(alertErr);
   }
-  renderAll();
 };
+
+// ---------- TikTok-links: klembord, delen en plakken ----------
+const LINK_RE = /https?:\/\/(?:[a-z0-9-]+\.)*tiktok\.com\/[^\s"'<>]+/i;
+const findLink = (text) => (typeof text === "string" ? text.match(LINK_RE)?.[0].replace(/[),.!?]+$/, "") ?? null : null);
+const videoIdFrom = (url) => url?.match(/\/(?:video|photo)\/(\d+)/)?.[1] ?? null;
+const linkKey = (url) => videoIdFrom(url) || String(url).split("?")[0].replace(/\/$/, "").toLowerCase();
+
+function hasLink(url) {
+  const key = linkKey(url);
+  return [...state.tracks.values()].some((t) => isLink(t) && (t.videoId === key || linkKey(t.url) === key));
+}
+
+let lastClipText = null;
+let clipBusy = false;
+// Leest het klembord. Automatisch (bij openen/terugkeren naar de app) of
+// handmatig via de knop "Plak link" (nodig op iPhone, waar lezen een tik vereist).
+async function checkClipboard({ manual = false } = {}) {
+  if (clipBusy) return;
+  if (!navigator.clipboard?.readText) { if (manual) promptForLink(); return; }
+  clipBusy = true;
+  try {
+    let text;
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      if (manual) promptForLink();
+      return;
+    }
+    if (!manual && text === lastClipText) return;
+    lastClipText = text;
+    const link = findLink(text);
+    if (!link) { if (manual) promptForLink(); return; }
+    await suggestLink(link, { manual });
+  } finally {
+    clipBusy = false;
+  }
+}
+
+async function suggestLink(link, { manual = false } = {}) {
+  if (hasLink(link)) {
+    if (manual) toast("Deze link staat al in je bibliotheek.");
+    return;
+  }
+  const dismissed = (await db.get("meta", "dismissed").catch(() => null)) || [];
+  if (!manual && dismissed.includes(linkKey(link))) return;
+  state.suggestion = link;
+  $("#suggestLink").textContent = link;
+  $("#suggest").classList.remove("hidden");
+}
+function hideSuggestion() {
+  state.suggestion = null;
+  $("#suggest").classList.add("hidden");
+}
+$("#suggestAdd").onclick = () => {
+  const link = state.suggestion;
+  hideSuggestion();
+  if (link) addLink(link).catch(showErr);
+};
+$("#suggestDismiss").onclick = async () => {
+  const link = state.suggestion;
+  hideSuggestion();
+  if (!link) return;
+  const dismissed = (await db.get("meta", "dismissed").catch(() => null)) || [];
+  dismissed.push(linkKey(link));
+  db.put("meta", dismissed.slice(-300), "dismissed").catch(() => {});
+};
+
+window.addEventListener("focus", () => checkClipboard());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") checkClipboard();
+});
+$("#pasteBtn").onclick = () => checkClipboard({ manual: true });
+
+function promptForLink() {
+  $("#linkInput").value = "";
+  $("#linkDialog").showModal();
+}
+$("#linkForm").onsubmit = (e) => {
+  e.preventDefault();
+  const link = findLink($("#linkInput").value);
+  $("#linkDialog").close();
+  if (!link) return toast("Geen geldige TikTok-link.");
+  if (hasLink(link)) return toast("Deze link staat al in je bibliotheek.");
+  addLink(link).catch(showErr);
+};
+
+// Gedeeld vanuit de TikTok-app via "Delen → Tokloops" (Android, geïnstalleerde app).
+function handleSharedLink() {
+  const p = new URLSearchParams(location.search);
+  const text = [p.get("url"), p.get("text"), p.get("title")].filter(Boolean).join(" ");
+  if (!text) return;
+  history.replaceState(null, "", location.pathname);
+  const link = findLink(text);
+  if (link) suggestLink(link, { manual: true });
+  else toast("Geen TikTok-link gevonden in wat je deelde.");
+}
+
+async function addLink(url) {
+  const t = {
+    id: newId(),
+    kind: "tiktok",
+    url,
+    videoId: videoIdFrom(url),
+    title: "TikTok",
+    artist: "",
+    cover: "",
+    createdAt: Date.now(),
+  };
+  await saveTrack(t);
+  toast("Link toegevoegd");
+  enrichLink(t.id);
+}
+
+// Haalt titel, maker en thumbnail op via TikTok's openbare oEmbed.
+async function enrichLink(id) {
+  const t = state.tracks.get(id);
+  if (!t) return;
+  let info;
+  try {
+    const r = await fetch(`${TT_ORIGIN}/oembed?url=${encodeURIComponent(t.url)}`);
+    if (!r.ok) return;
+    info = await r.json();
+  } catch {
+    return; // offline of geblokkeerd: de link werkt nog steeds
+  }
+  const cur = state.tracks.get(id);
+  if (!cur) return;
+  const patch = {};
+  if (!cur.videoId && info.embed_product_id) patch.videoId = String(info.embed_product_id);
+  if (cur.title === "TikTok") {
+    const caption = String(info.title || "").replace(/#\S+/g, "").replace(/\s+/g, " ").trim();
+    patch.title = (caption || (info.author_name ? `TikTok van ${info.author_name}` : "TikTok")).slice(0, 100);
+  }
+  if (!cur.artist && info.author_name) patch.artist = info.author_name;
+  if (!cur.cover && info.thumbnail_url) patch.cover = await imageUrlToDataUrl(info.thumbnail_url);
+  if (Object.keys(patch).length) await updateTrack(id, patch).catch(() => {});
+}
+async function imageUrlToDataUrl(url) {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) return "";
+    return await imageToDataUrl(await r.blob());
+  } catch {
+    return "";
+  }
+}
 
 // ---------- Afspelen ----------
 function shuffled(ids, firstId = null) {
@@ -411,62 +529,156 @@ function shuffled(ids, firstId = null) {
 }
 
 async function playContext(ids, startId = null) {
-  const playable = ids.filter((id) => state.localIds.has(id));
-  if (!playable.length) return toast("Geen nummers met audio op dit apparaat.");
+  const playable = ids.filter(isPlayable);
   if (startId && !playable.includes(startId)) {
-    return toast("Dit nummer staat niet op dit apparaat. Upload het bestand hier.");
+    const t = state.tracks.get(startId);
+    return toast(isLink(t)
+      ? "Geen internet: TikTok-links spelen alleen online."
+      : "Dit nummer staat niet op dit apparaat.");
   }
+  if (!playable.length) return toast("Niets om af te spelen.");
   state.context = playable;
   state.order = state.shuffle ? shuffled(playable, startId) : [...playable];
   state.pos = startId ? state.order.indexOf(startId) : 0;
   await loadCurrent(true);
 }
 
+function skipMissing(id, msg) {
+  toast(msg);
+  state.order.splice(state.pos, 1);
+  state.context = state.context.filter((x) => x !== id);
+  state.pos--;
+  if (state.order.length) return next();
+  return stopPlayback();
+}
+
+function releaseAudio() {
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+  if (state.currentObjUrl) URL.revokeObjectURL(state.currentObjUrl);
+  state.currentObjUrl = null;
+}
+
 async function loadCurrent(autoplay) {
   const id = state.order[state.pos];
   if (!id) return;
-  const blob = await loadAudio(id).catch(() => undefined);
-  if (!blob) {
-    // Bestand ontbreekt: haal uit de wachtrij en ga door.
-    toast("Audio niet gevonden op dit apparaat");
-    state.order.splice(state.pos, 1);
-    state.context = state.context.filter((x) => x !== id);
-    state.pos--;
-    if (state.order.length) return next();
-    return stopPlayback();
-  }
+  const t = state.tracks.get(id);
+  if (!t) return skipMissing(id, "Nummer niet gevonden");
+  if (isLink(t)) return loadTikTok(t);
+
+  closeTikTok();
+  state.mode = "audio";
+  const blob = await db.get("audio", id).catch(() => undefined);
+  if (!blob) return skipMissing(id, "Audio niet gevonden op dit apparaat");
   if (state.currentObjUrl) URL.revokeObjectURL(state.currentObjUrl);
   state.currentObjUrl = URL.createObjectURL(blob);
   state.currentId = id;
   audio.src = state.currentObjUrl;
-  renderAll(); // ook de "nu bezig"-markering in de lijsten bijwerken
+  renderAll();
   if (autoplay) audio.play().catch(() => {});
+}
+
+// --- TikTok: officiële ingesloten speler (alleen online) ---
+async function loadTikTok(t) {
+  releaseAudio();
+  state.mode = "tiktok";
+  state.currentId = t.id;
+  state.tt = { playing: false, time: 0, duration: 0 };
+  if (!t.videoId) await enrichLink(t.id);
+  const cur = state.tracks.get(t.id) || t;
+  openTikTok(cur);
+  renderAll();
+}
+
+function openTikTok(t) {
+  $("#ttOpen").href = t.url;
+  const loop = state.repeat === "one" ? 1 : 0;
+  $("#ttBody").innerHTML = t.videoId
+    ? `<iframe id="ttFrame" title="TikTok-speler"
+         src="${TT_ORIGIN}/player/v1/${encodeURIComponent(t.videoId)}?autoplay=1&loop=${loop}&music_info=1&description=1&rel=0"
+         allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>`
+    : `<p class="empty">Deze video kan hier niet ingesloten worden. Open hem in TikTok.</p>`;
+  $("#ttSheet").classList.remove("hidden", "min");
+}
+function closeTikTok() {
+  $("#ttBody").innerHTML = "";
+  $("#ttSheet").classList.add("hidden");
+}
+function ttSend(type, value) {
+  const frame = $("#ttFrame");
+  if (!frame?.contentWindow) return;
+  const msg = { type, "x-tiktok-player": true };
+  if (value !== undefined) msg.value = value;
+  frame.contentWindow.postMessage(msg, TT_ORIGIN);
+}
+window.addEventListener("message", (e) => {
+  if (e.origin !== TT_ORIGIN || state.mode !== "tiktok") return;
+  let d = e.data;
+  if (typeof d === "string") { try { d = JSON.parse(d); } catch { return; } }
+  if (!d || !d["x-tiktok-player"]) return;
+  switch (d.type) {
+    case "onPlayerReady":
+      ttSend("play");
+      break;
+    case "onStateChange":
+      if (d.value === 0) { state.tt.playing = false; next(false); }      // afgelopen
+      else if (d.value === 1) state.tt.playing = true;                    // speelt
+      else if (d.value === 2) state.tt.playing = false;                   // gepauzeerd
+      updatePlayerUI();
+      break;
+    case "onCurrentTime":
+      state.tt.time = Number(d.value?.currentTime) || 0;
+      state.tt.duration = Number(d.value?.duration) || 0;
+      updateProgress();
+      break;
+  }
+});
+$("#ttHide").onclick = () => $("#ttSheet").classList.add("min");
+$("#videoBtn").onclick = () => $("#ttSheet").classList.toggle("min");
+
+// --- Bediening (werkt voor beide soorten) ---
+function togglePlay() {
+  if (state.mode === "tiktok") {
+    ttSend(state.tt.playing ? "pause" : "play");
+    state.tt.playing = !state.tt.playing;
+    updatePlayerUI();
+  } else if (audio.paused) {
+    audio.play().catch(() => {});
+  } else {
+    audio.pause();
+  }
+}
+function restartCurrent() {
+  if (state.mode === "tiktok") { ttSend("seekTo", 0); ttSend("play"); }
+  else { audio.currentTime = 0; audio.play().catch(() => {}); }
 }
 
 function next(manual = true) {
   if (!state.order.length) return;
-  if (!manual && state.repeat === "one") {
-    audio.currentTime = 0;
-    audio.play();
-    return;
-  }
+  if (!manual && state.repeat === "one") return restartCurrent();
   let p = state.pos + 1;
   if (p >= state.order.length) {
-    if (state.repeat === "all") p = 0;
-    else { audio.pause(); return; }
+    if (state.repeat !== "all") {
+      if (state.mode === "audio") audio.pause();
+      return updatePlayerUI();
+    }
+    p = 0;
   }
   state.pos = p;
   loadCurrent(true);
 }
 
 function prev() {
-  if (audio.currentTime > 3) { audio.currentTime = 0; return; }
+  const time = state.mode === "tiktok" ? state.tt.time : audio.currentTime;
+  if (time > 3) return restartCurrent();
   state.pos = Math.max(0, state.pos - 1);
   loadCurrent(true);
 }
 
 function toggleShuffle() {
   state.shuffle = !state.shuffle;
+  savePrefs();
   if (state.context.length) {
     state.order = state.shuffle ? shuffled(state.context, state.currentId) : [...state.context];
     state.pos = state.order.indexOf(state.currentId);
@@ -475,11 +687,9 @@ function toggleShuffle() {
 }
 
 function stopPlayback() {
-  audio.pause();
-  audio.removeAttribute("src");
-  audio.load();
-  if (state.currentObjUrl) URL.revokeObjectURL(state.currentObjUrl);
-  Object.assign(state, { currentObjUrl: null, currentId: null, order: [], context: [], pos: -1 });
+  releaseAudio();
+  closeTikTok();
+  Object.assign(state, { currentId: null, order: [], context: [], pos: -1, mode: "audio" });
   if ("mediaSession" in navigator) navigator.mediaSession.metadata = null;
   renderAll();
 }
@@ -490,22 +700,26 @@ function setMediaSession(t) {
     title: t.title,
     artist: t.artist || "",
     album: "Tokloops",
-    artwork: t.cover ? [{ src: t.cover, sizes: "320x320", type: "image/jpeg" }] : [],
+    artwork: t.cover?.startsWith("data:") ? [{ src: t.cover, sizes: "320x320", type: "image/jpeg" }] : [],
   });
 }
 
 if ("mediaSession" in navigator) {
   const m = navigator.mediaSession;
-  m.setActionHandler("play", () => audio.play());
-  m.setActionHandler("pause", () => audio.pause());
-  m.setActionHandler("previoustrack", () => prev());
-  m.setActionHandler("nexttrack", () => next());
-  m.setActionHandler("seekto", (d) => { audio.currentTime = d.seekTime; });
+  const on = (action, fn) => { try { m.setActionHandler(action, fn); } catch { /* niet ondersteund */ } };
+  on("play", () => { if (!isPlaying()) togglePlay(); });
+  on("pause", () => { if (isPlaying()) togglePlay(); });
+  on("previoustrack", () => prev());
+  on("nexttrack", () => next());
+  on("seekto", (d) => {
+    if (state.mode === "tiktok") ttSend("seekTo", d.seekTime);
+    else audio.currentTime = d.seekTime;
+  });
 }
 
 // Zorgt dat de tijdlijn op het vergrendelscherm klopt.
 function syncMediaPosition() {
-  if (!("mediaSession" in navigator)) return;
+  if (!("mediaSession" in navigator) || state.mode !== "audio") return;
   navigator.mediaSession.playbackState = audio.paused ? "paused" : "playing";
   if (navigator.mediaSession.setPositionState && Number.isFinite(audio.duration) && audio.duration > 0) {
     try {
@@ -524,26 +738,36 @@ audio.addEventListener("loadedmetadata", () => { updateProgress(); syncMediaPosi
 audio.addEventListener("play", () => { updatePlayerUI(); syncMediaPosition(); });
 audio.addEventListener("pause", () => { updatePlayerUI(); syncMediaPosition(); });
 audio.addEventListener("seeked", syncMediaPosition);
+
 let errorStreak = 0; // voorkomt eindeloos doorspringen als niets afspeelbaar is
 audio.addEventListener("playing", () => { errorStreak = 0; });
 audio.addEventListener("error", () => {
-  if (!state.currentId) return; // src leeggemaakt door stopPlayback
+  if (state.mode !== "audio" || !state.currentObjUrl) return;
   errorStreak++;
   toast("Dit bestand kan niet afgespeeld worden.");
   if (state.order.length > 1 && errorStreak < state.order.length) next();
 });
 
-$("#playBtn").onclick = () => (audio.paused ? audio.play() : audio.pause());
+$("#playBtn").onclick = togglePlay;
 $("#nextBtn").onclick = () => next();
 $("#prevBtn").onclick = prev;
 $("#shuffleBtn").onclick = toggleShuffle;
 $("#repeatBtn").onclick = () => {
   state.repeat = { off: "all", all: "one", one: "off" }[state.repeat];
+  savePrefs();
   updatePlayerUI();
 };
+$("#pCover").onclick = () => { if (state.mode === "tiktok") $("#ttSheet").classList.remove("min"); };
 $("#seek").addEventListener("input", (e) => {
-  if (Number.isFinite(audio.duration)) audio.currentTime = (e.target.value / 1000) * audio.duration;
+  const frac = e.target.value / 1000;
+  if (state.mode === "tiktok") {
+    if (state.tt.duration) ttSend("seekTo", frac * state.tt.duration);
+  } else if (Number.isFinite(audio.duration)) {
+    audio.currentTime = frac * audio.duration;
+  }
 });
+window.addEventListener("online", renderAll);
+window.addEventListener("offline", renderAll);
 
 // ---------- Nummer bewerken / verwijderen ----------
 let pendingCover = null; // null = niet gewijzigd, "" = verwijderd, string = nieuwe data-URL
@@ -557,6 +781,8 @@ function openTrackEdit(id) {
   $("#tTitle").value = t.title || "";
   $("#tArtist").value = t.artist || "";
   setImg($("#tCoverPreview"), t.cover);
+  $("#tLink").hidden = !isLink(t);
+  if (isLink(t)) $("#tLink").href = t.url;
   d.showModal();
 }
 
@@ -567,19 +793,19 @@ $("#tCover").onchange = async (e) => {
   try {
     pendingCover = await imageToDataUrl(f);
     setImg($("#tCoverPreview"), pendingCover);
-  } catch (err) { alertErr(err); }
+  } catch (err) { showErr(err); }
 };
 $("#tCoverClear").onclick = () => { pendingCover = ""; setImg($("#tCoverPreview"), ""); };
 
 $("#trackForm").onsubmit = (e) => {
   e.preventDefault();
   const id = $("#trackDialog").dataset.id;
-  const data = {
+  const patch = {
     title: $("#tTitle").value.trim() || "Naamloos",
     artist: $("#tArtist").value.trim(),
   };
-  if (pendingCover !== null) data.cover = pendingCover;
-  updateDoc(doc(db, "tracks", id), data).catch(alertErr);
+  if (pendingCover !== null) patch.cover = pendingCover;
+  updateTrack(id, patch).catch(showErr);
   $("#trackDialog").close();
 };
 
@@ -587,19 +813,23 @@ $("#tDelete").onclick = () => {
   const id = $("#trackDialog").dataset.id;
   if (!confirm("Dit nummer verwijderen? Het wordt ook uit alle playlists gehaald.")) return;
   $("#trackDialog").close();
-  deleteTrack(id);
+  deleteTrack(id).catch(showErr);
 };
 
 async function deleteTrack(id) {
   if (state.currentId === id) stopPlayback();
-  state.localIds.delete(id);
-  deleteAudio(id).catch(() => {});
+  state.order = state.order.filter((x) => x !== id);
+  state.context = state.context.filter((x) => x !== id);
   for (const p of state.playlists.values()) {
     if ((p.trackIds || []).includes(id)) {
-      updateDoc(doc(db, "playlists", p.id), { trackIds: arrayRemove(id) }).catch(alertErr);
+      await updatePlaylist(p.id, { trackIds: p.trackIds.filter((x) => x !== id) });
     }
   }
-  deleteDoc(doc(db, "tracks", id)).catch(alertErr);
+  await db.del("audio", id).catch(() => {});
+  await db.del("tracks", id);
+  state.localIds.delete(id);
+  state.tracks.delete(id);
+  renderAll();
 }
 
 // ---------- Playlist maken / bewerken / verwijderen ----------
@@ -623,7 +853,7 @@ $("#plCover").onchange = async (e) => {
   try {
     pendingPlCover = await imageToDataUrl(f);
     setImg($("#plCoverPreview"), pendingPlCover);
-  } catch (err) { alertErr(err); }
+  } catch (err) { showErr(err); }
 };
 $("#plCoverClear").onclick = () => { pendingPlCover = ""; setImg($("#plCoverPreview"), ""); };
 
@@ -633,17 +863,11 @@ $("#plForm").onsubmit = (e) => {
   const id = d.dataset.id;
   const name = $("#plName").value.trim() || "Playlist";
   if (id) {
-    const data = { name };
-    if (pendingPlCover !== null) data.cover = pendingPlCover;
-    updateDoc(doc(db, "playlists", id), data).catch(alertErr);
+    const patch = { name };
+    if (pendingPlCover !== null) patch.cover = pendingPlCover;
+    updatePlaylist(id, patch).catch(showErr);
   } else {
-    setDoc(doc(collection(db, "playlists")), {
-      name,
-      cover: pendingPlCover || "",
-      trackIds: [],
-      ownerId: state.user.uid,
-      createdAt: serverTimestamp(),
-    }).catch(alertErr);
+    savePlaylist({ id: newId(), name, cover: pendingPlCover || "", trackIds: [], createdAt: Date.now() }).catch(showErr);
     switchTab("playlists");
   }
   d.close();
@@ -652,7 +876,9 @@ $("#plForm").onsubmit = (e) => {
 async function deletePlaylist(id) {
   if (!confirm("Deze playlist verwijderen? De nummers blijven gewoon bestaan.")) return;
   closePlaylist();
-  deleteDoc(doc(db, "playlists", id)).catch(alertErr);
+  await db.del("playlists", id).catch(showErr);
+  state.playlists.delete(id);
+  renderAll();
 }
 
 // ---------- Nummers toevoegen aan playlist ----------
@@ -668,10 +894,10 @@ function openAddDialog() {
           ${thumb(t.cover)}
           <div class="meta">
             <div class="title">${esc(t.title)}</div>
-            <div class="sub">${esc(t.artist || "")}</div>
+            <div class="sub">${isLink(t) ? `<span class="tag">TikTok</span>` : ""}${esc(t.artist || "")}</div>
           </div>
         </label>`).join("")
-    : `<p class="empty">Upload eerst nummers.</p>`;
+    : `<p class="empty">Voeg eerst nummers of links toe.</p>`;
   $("#addDialog").showModal();
 }
 
@@ -682,9 +908,11 @@ $("#addForm").onsubmit = (e) => {
   const checked = $$("#addList input:checked").map((i) => i.value);
   const kept = (p.trackIds || []).filter((id) => checked.includes(id));
   const added = checked.filter((id) => !kept.includes(id));
-  updateDoc(doc(db, "playlists", p.id), { trackIds: [...kept, ...added] }).catch(alertErr);
+  updatePlaylist(p.id, { trackIds: [...kept, ...added] }).catch(showErr);
   $("#addDialog").close();
 };
 
 // ---------- Dialogen sluiten ----------
 $$("[data-close]").forEach((b) => (b.onclick = () => b.closest("dialog").close()));
+
+init();
